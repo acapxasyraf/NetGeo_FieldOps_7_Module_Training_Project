@@ -1,0 +1,16 @@
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 220
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+# E701/E702: compact one-line statements are used deliberately in this training code.
+ignore = ["E701", "E702"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI dependency markers are safe as argument defaults.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Query"]
