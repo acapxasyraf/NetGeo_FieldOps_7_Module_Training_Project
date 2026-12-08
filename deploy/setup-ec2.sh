@@ -17,6 +17,12 @@ DB_PASSWORD="fieldops-training-db-password"
 [[ $EUID -eq 0 ]] || { echo "Run with sudo"; exit 1; }
 echo "==> Setting up FieldOps in $APP_DIR for $PUBLIC_URL (db: $DB_MODE, user: $APP_USER, arch: $(uname -m))"
 
+# Small instances (t4g.nano/micro) need swap for npm/pip builds.
+if ! swapon --show | grep -q . ; then
+  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y git curl ca-certificates nginx python3 python3-venv python3-pip
