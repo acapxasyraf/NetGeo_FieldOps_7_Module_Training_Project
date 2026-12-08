@@ -39,7 +39,22 @@ fi
 
 if [[ "$DB_MODE" == "postgres" ]]; then
   apt-get install -y postgresql
-  systemctl enable --now postgresql
+  # Low-memory tuning for a small instance; listens on localhost only (Ubuntu default).
+  for confd in /etc/postgresql/*/main/conf.d; do
+    cat > "$confd/fieldops-lowmem.conf" <<'PGCONF'
+max_connections = 40
+shared_buffers = 32MB
+effective_cache_size = 128MB
+work_mem = 2MB
+maintenance_work_mem = 16MB
+wal_buffers = 1MB
+max_worker_processes = 2
+max_parallel_workers = 1
+max_parallel_workers_per_gather = 0
+PGCONF
+  done
+  systemctl enable postgresql
+  systemctl restart postgresql
   sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='fieldops'" | grep -q 1 \
     || sudo -u postgres psql -c "CREATE ROLE fieldops LOGIN PASSWORD '$DB_PASSWORD'"
   sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='fieldops'" | grep -q 1 \
