@@ -5,7 +5,10 @@ This guide sets up two things for FieldOps, starting from nothing:
 - **Part 1: CI/CD.** Every change to `main` is tested, built and deployed to EC2 by GitHub Actions.
 - **Part 2: S3.** Evidence files uploaded through the FieldOps API are stored in a private S3 bucket.
 
-Finish Part 1 before starting Part 2. Commands are for macOS or Linux, and each step says where to run them.
+Finish Part 1 before starting Part 2. Each step says where to run its commands:
+
+- **On your computer:** use Terminal on macOS or Linux, or **PowerShell** on Windows. Where Windows needs a different command, both versions are shown. Otherwise, the same command works everywhere.
+- **On the server:** these are always the same, because the server runs Ubuntu.
 
 ## Before you start
 
@@ -14,8 +17,24 @@ You need:
 - **The app running on EC2:** Ubuntu, with the repository cloned to `~/fieldops`. If it isn't there yet, see [Appendix A](#appendix-a-install-the-app-on-ec2).
 - **SSH access:** the `.pem` key for the `ubuntu` user.
 - **Network access:** a security group that allows inbound port 80 for the website and port 22 for SSH. GitHub's servers don't have fixed addresses, so port 22 must accept connections from anywhere (`0.0.0.0/0`). Keep SSH key-only, which is the Ubuntu default on EC2.
-- **GitHub:** admin access to the repository, and the [GitHub CLI](https://cli.github.com) signed in with `gh auth login`.
+- **GitHub:** admin access to the repository.
+- **Tools:** Git, SSH and the [GitHub CLI](https://cli.github.com), plus a copy of the repository on your computer.
 - **AWS:** console access to the account that owns the EC2 instance, with permission to manage S3, IAM and EC2.
+
+**On Windows,** install Git and the GitHub CLI from PowerShell:
+
+```powershell
+winget install --id Git.Git -e
+winget install --id GitHub.cli -e
+```
+
+Close and reopen PowerShell, then run `ssh -V`. If it isn't found, search Windows Settings for **Optional features** and add **OpenSSH Client**.
+
+**On any system,** sign in to GitHub:
+
+```bash
+gh auth login
+```
 
 Fill in these values:
 
@@ -27,7 +46,9 @@ Fill in these values:
 | AWS region of the instance | `ap-southeast-5` | |
 | Bucket name | `fieldops-evidence-<AWS account ID>` | |
 
-Open a terminal **on your computer**, in the repository folder. Set these with your own values:
+**On your computer,** open Terminal or PowerShell in the repository folder. Set these with your own values.
+
+**macOS or Linux:**
 
 ```bash
 EC2_HOST="203.0.113.10"
@@ -35,12 +56,34 @@ EC2_KEY="$HOME/Downloads/my-key.pem"
 REPO="my-name/my-repo"
 ```
 
-Use the same terminal for all of Part 1. If you close it, set the values again.
+**Windows (PowerShell):**
 
-Check that the server is ready:
+```powershell
+$EC2_HOST = "203.0.113.10"
+$EC2_KEY = "$HOME\Downloads\my-key.pem"
+$REPO = "my-name/my-repo"
+```
+
+Keep this window open. If you close it, set the values again.
+
+SSH refuses a key file that other users can read, so make it private to you.
+
+**macOS or Linux:**
 
 ```bash
-ssh -i "$EC2_KEY" ubuntu@"$EC2_HOST" 'cd ~/fieldops && git remote -v && curl -s http://127.0.0.1:8000/health/ready'
+chmod 400 "$EC2_KEY"
+```
+
+**Windows (PowerShell):**
+
+```powershell
+icacls "$EC2_KEY" /inheritance:r /grant:r "$(whoami):R"
+```
+
+Check that the server is ready. If SSH asks whether to continue connecting, type `yes`.
+
+```bash
+ssh -i "$EC2_KEY" "ubuntu@$EC2_HOST" 'cd ~/fieldops && git remote -v && curl -s http://127.0.0.1:8000/health/ready'
 ```
 
 You should see your repository address and `"status":"ready"`.
@@ -58,17 +101,30 @@ You should see your repository address and `"status":"ready"`.
 
 GitHub needs its own SSH key to reach the server. Don't reuse your `.pem` key: a separate one can be removed without locking you out.
 
-**On your computer:**
+**On your computer,** create the key. When asked for a passphrase, **press Enter twice** to leave it empty, because GitHub can't type one in.
 
 ```bash
-ssh-keygen -t ed25519 -f ~/.ssh/fieldops_deploy -N "" -C "github-actions-deploy@fieldops"
-ssh -i "$EC2_KEY" ubuntu@"$EC2_HOST" 'cat >> ~/.ssh/authorized_keys' < ~/.ssh/fieldops_deploy.pub
+ssh-keygen -t ed25519 -f "$HOME/.ssh/fieldops_deploy" -C "github-actions-deploy@fieldops"
+```
+
+Add the public half of the key to the server.
+
+**macOS or Linux:**
+
+```bash
+ssh -i "$EC2_KEY" "ubuntu@$EC2_HOST" 'cat >> ~/.ssh/authorized_keys' < "$HOME/.ssh/fieldops_deploy.pub"
+```
+
+**Windows (PowerShell):**
+
+```powershell
+Get-Content "$HOME/.ssh/fieldops_deploy.pub" | ssh -i "$EC2_KEY" "ubuntu@$EC2_HOST" 'tr -d ''\r'' >> ~/.ssh/authorized_keys'
 ```
 
 Check that the new key works:
 
 ```bash
-ssh -i ~/.ssh/fieldops_deploy -o IdentitiesOnly=yes ubuntu@"$EC2_HOST" 'sudo -n true && echo "Deploy key OK"'
+ssh -i "$HOME/.ssh/fieldops_deploy" -o IdentitiesOnly=yes "ubuntu@$EC2_HOST" 'sudo -n true && echo Deploy key OK'
 ```
 
 You should see `Deploy key OK`.
@@ -77,21 +133,50 @@ You should see `Deploy key OK`.
 
 This lets GitHub confirm that it's connecting to your server and not an impostor.
 
+**On your computer,** read the server's public host key.
+
+**macOS or Linux:**
+
 ```bash
-ssh-keyscan -t ed25519 "$EC2_HOST" > /tmp/fieldops_known_hosts
-ssh-keygen -lf /tmp/fieldops_known_hosts
-ssh -i "$EC2_KEY" ubuntu@"$EC2_HOST" 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
+KNOWN_HOSTS="$EC2_HOST $(ssh -i "$EC2_KEY" "ubuntu@$EC2_HOST" 'cat /etc/ssh/ssh_host_ed25519_key.pub')"
 ```
 
-The last two commands each print a fingerprint starting with `SHA256:`. **Continue only if they match.**
+**Windows (PowerShell):**
+
+```powershell
+$KNOWN_HOSTS = "$EC2_HOST " + (ssh -i "$EC2_KEY" "ubuntu@$EC2_HOST" 'cat /etc/ssh/ssh_host_ed25519_key.pub')
+```
+
+Check it:
+
+```bash
+echo "$KNOWN_HOSTS"
+```
+
+You should see one line that starts with your EC2 IP, followed by `ssh-ed25519` and a long code.
 
 ### Step 3: Add the settings to GitHub
 
+**On your computer,** save the private half of the key as a secret.
+
+**macOS or Linux:**
+
 ```bash
-gh secret set EC2_SSH_KEY -R "$REPO" < ~/.ssh/fieldops_deploy
+gh secret set EC2_SSH_KEY -R "$REPO" < "$HOME/.ssh/fieldops_deploy"
+```
+
+**Windows (PowerShell):**
+
+```powershell
+Get-Content -Raw "$HOME/.ssh/fieldops_deploy" | gh secret set EC2_SSH_KEY -R "$REPO"
+```
+
+Then add the variables:
+
+```bash
 gh variable set EC2_HOST -R "$REPO" --body "$EC2_HOST"
 gh variable set EC2_USER -R "$REPO" --body "ubuntu"
-gh variable set EC2_KNOWN_HOSTS -R "$REPO" < /tmp/fieldops_known_hosts
+gh variable set EC2_KNOWN_HOSTS -R "$REPO" --body "$KNOWN_HOSTS"
 ```
 
 Check them:
@@ -105,16 +190,15 @@ You should see one secret (`EC2_SSH_KEY`) and three variables (`EC2_HOST`, `EC2_
 
 ### Step 4: Add the workflow file
 
-Create a branch:
+**On your computer,** create a branch:
 
 ```bash
 git checkout main
 git pull
 git checkout -b add-ci-cd
-mkdir -p .github/workflows
 ```
 
-Create `.github/workflows/ci-cd.yml` with this content:
+In your code editor, create the file `.github/workflows/ci-cd.yml`. Create the folders too if they don't exist. Paste in this content:
 
 ```yaml
 name: CI/CD
@@ -214,6 +298,8 @@ It has three jobs:
 
 ### Step 5: Test it with a pull request
 
+**On your computer:**
+
 ```bash
 git add .github/workflows/ci-cd.yml
 git commit -m "Add CI/CD workflow"
@@ -225,13 +311,9 @@ Open the pull request on GitHub. **Backend tests** and **Web build** should turn
 
 ### Step 6: Deploy
 
-Merge the pull request, then open **Actions → CI/CD** on GitHub. All three jobs should turn green. Check the site:
+Merge the pull request, then open **Actions → CI/CD** on GitHub. All three jobs should turn green.
 
-```bash
-curl -s "http://$EC2_HOST/health/ready"
-```
-
-You should see `"status":"ready"`.
+To check the site, open `http://YOUR_EC2_IP/health/ready` in a browser. You should see `"status":"ready"`.
 
 > **Important:** each deployment resets `~/fieldops` on the server to match GitHub. Don't edit the app's code on the server, because those edits will be lost.
 
@@ -255,10 +337,10 @@ The app already contains the upload code, so this part is only configuration. Th
 
 The repository contains default passwords and an app secret. Anyone who can read it could sign in and upload files to your bucket, so replace them first.
 
-Connect to the server:
+**On your computer,** connect to the server:
 
 ```bash
-ssh -i "$EC2_KEY" ubuntu@"$EC2_HOST"
+ssh -i "$EC2_KEY" "ubuntu@$EC2_HOST"
 ```
 
 **On the server:**
@@ -385,19 +467,13 @@ Uploads must be JPEG, PNG or PDF, and no larger than 2 MB. The web and mobile ap
 
 ### Step 7: Check that S3 survives a deployment
 
-**On your computer,** start a deployment:
+**On your computer,** start a deployment. If you're still connected to the server, type `exit` first.
 
 ```bash
 gh workflow run ci-cd.yml -R "$REPO" --ref main
 ```
 
-When it finishes in **Actions → CI/CD**, run:
-
-```bash
-curl -s "http://$EC2_HOST/api/config"; echo
-```
-
-It should still show `"s3_evidence_enabled":true`. Git ignores `.env.server`, so deployments leave it alone.
+When it finishes in **Actions → CI/CD**, open `http://YOUR_EC2_IP/api/config` in a browser. It should still show `"s3_evidence_enabled":true`. Git ignores `.env.server`, so deployments leave it alone.
 
 > **Important:** running `deploy/setup-ec2.sh` again recreates `.env.server`. If you do, replace `APP_SECRET` again as in Step 1, then repeat Step 5.
 
@@ -414,6 +490,14 @@ It should still show `"s3_evidence_enabled":true`. Git ignores `.env.server`, so
 - [ ] Uploads are still enabled after a new deployment.
 
 ## Troubleshooting
+
+### Your computer
+
+| Problem | Likely cause and fix |
+|---|---|
+| `UNPROTECTED PRIVATE KEY FILE` or `bad permissions` | Other users can read the `.pem` file. Run the `chmod` or `icacls` command in [Before you start](#before-you-start). |
+| `ssh`, `git` or `gh` isn't recognized | The tool isn't installed, or the window was open when you installed it. Install it, then open a new window and set your values again. |
+| SSH can't find the host or key file | The values aren't set in this window. Set `EC2_HOST`, `EC2_KEY` and `REPO` again. |
 
 ### CI/CD
 
